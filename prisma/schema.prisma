@@ -1,0 +1,57 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  aiRuns       Int      @default(0)
+  createdAt    DateTime @default(now())
+  profile      Profile?
+}
+
+model Profile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug   String @unique
+
+  // Card content (structured, editable by the student)
+  name      String   @default("")
+  school    String   @default("")
+  grade     String   @default("")
+  headline  String   @default("")
+  bio       String   @default("")
+  skills    String[]
+  subjects  String[]
+  projects  Json     @default("[]")
+  research  Json     @default("[]")
+  links     Json     @default("[]")
+
+  // Consent + publishing. A profile is public only if BOTH are true.
+  consent     Boolean   @default(false)
+  published   Boolean   @default(false)
+  publishedAt DateTime?
+
+  // Featured flag, set by an admin
+  isResearcher Boolean @default(false)
+  isSample     Boolean @default(false)
+
+  // Per-field privacy
+  hideSchool   Boolean @default(false)
+  hideGrade    Boolean @default(false)
+  showEmail    Boolean @default(false)
+  contactEmail String  @default("")
+
+  aiGenerated Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([consent, published])
+}

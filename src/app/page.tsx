@@ -1,69 +1,136 @@
-import Image from "next/image";
+import Link from "next/link";
+import type { Metadata } from "next";
+import { ProfileCard } from "@/components/ProfileCard";
+import { facets, filterProfiles, listPublicProfiles, profileUrl } from "@/lib/public";
+import { SITE_DESCRIPTION, SITE_NAME, siteUrl } from "@/lib/site";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.slice(0, 100) ?? "";
+
+export async function generateMetadata({ searchParams }: { searchParams: SP }): Promise<Metadata> {
+  const sp = await searchParams;
+  const filtered = Boolean(one(sp.q) || one(sp.skill) || one(sp.subject) || one(sp.grade) || one(sp.researcher));
+  return {
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    alternates: { canonical: siteUrl() },
+    // Filtered views are for people; keep crawlers on the canonical directory + profile pages.
+    robots: filtered ? { index: false, follow: true } : undefined,
+  };
+}
+
+export default async function DirectoryPage({ searchParams }: { searchParams: SP }) {
+  const sp = await searchParams;
+  const f = {
+    q: one(sp.q),
+    skill: one(sp.skill),
+    subject: one(sp.subject),
+    grade: one(sp.grade),
+    researcher: one(sp.researcher) === "1",
+  };
+  const all = await listPublicProfiles();
+  const list = filterProfiles(all, f);
+  const fc = facets(all);
+  const active = Boolean(f.q || f.skill || f.subject || f.grade || f.researcher);
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    url: siteUrl(),
+    mainEntity: {
+      "@type": "ItemList",
+      numberOfItems: all.length,
+      itemListElement: all.map((p, i) => ({
+        "@type": "ListItem",
+        position: i + 1,
+        url: profileUrl(p.slug),
+        name: p.name,
+      })),
+    },
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <section className="bg-gradient-to-br from-deep to-spark text-white">
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-lilac">Buildemics Student Directory</p>
+          <h1 className="max-w-2xl text-3xl font-bold leading-tight tracking-tight sm:text-5xl">
+            Students doing real research and building real things.
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="mt-4 max-w-xl text-base text-white/80">
+            Browse profiles of school students mentored by PhD researchers. Every profile is published by the student
+            with their consent.
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+          <form action="/" className="mt-8 flex max-w-2xl flex-col gap-2 sm:flex-row" role="search">
+            <input
+              name="q"
+              defaultValue={f.q}
+              placeholder="Try “climate research”, “python”, “robotics”…"
+              className="input !rounded-full !border-transparent !py-3 !pl-5"
+              aria-label="Search students"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            <button className="btn rounded-full bg-ink px-6 py-3 text-white hover:bg-black">Search</button>
+          </form>
         </div>
-      </main>
-    </div>
+      </section>
+
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        <div className="-mx-4 mb-6 flex items-center gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
+          <Link href="/?researcher=1" className={`chip ${f.researcher ? "!bg-spark !text-white" : ""}`}>
+            ★ Buildemics Researchers
+          </Link>
+          {fc.grades.map(([g]) => (
+            <Link key={g} href={`/?grade=${encodeURIComponent(g)}`} className={`chip ${f.grade === g ? "!bg-spark !text-white" : ""}`}>
+              {g}
+            </Link>
+          ))}
+          <span className="mx-1 hidden h-4 w-px bg-ink/15 sm:block" />
+          {fc.subjects.map(([s]) => (
+            <Link key={s} href={`/?subject=${encodeURIComponent(s)}`} className={`chip ${f.subject === s ? "!bg-spark !text-white" : ""}`}>
+              {s}
+            </Link>
+          ))}
+          {fc.skills.map(([s]) => (
+            <Link key={s} href={`/?skill=${encodeURIComponent(s)}`} className={`chip ${f.skill === s ? "!bg-spark !text-white" : ""}`}>
+              {s}
+            </Link>
+          ))}
+        </div>
+
+        <div className="mb-4 flex items-center justify-between text-sm text-ink/60">
+          <p aria-live="polite">
+            {list.length} {list.length === 1 ? "student" : "students"}
+            {active && " match your filters"}
+          </p>
+          {active && (
+            <Link href="/" className="font-semibold text-spark hover:underline">
+              Clear filters
+            </Link>
+          )}
+        </div>
+
+        {list.length === 0 ? (
+          <div className="card p-10 text-center">
+            <p className="font-semibold">{all.length === 0 ? "No profiles yet." : "No students match that search."}</p>
+            <p className="mt-1 text-sm text-ink/60">
+              {all.length === 0 ? "Be the first to publish a profile." : "Try a broader term or clear the filters."}
+            </p>
+          </div>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((p) => (
+              <li key={p.slug}>
+                <ProfileCard p={p} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
   );
 }
