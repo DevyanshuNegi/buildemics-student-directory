@@ -46,8 +46,50 @@ function normalise(card: Card): Card {
   };
 }
 
+type Provider = "gemini" | "claude";
+
+function pickProvider(): Provider | null {
+  if (process.env.GEMINI_API_KEY) return "gemini";
+  if (process.env.ANTHROPIC_API_KEY) return "claude";
+  return null;
+}
+
+async function callGemini(user: string): Promise<string> {
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 4000 },
+      }),
+      signal: AbortSignal.timeout(50_000),
+    },
+  );
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  if (!text) throw new Error("Gemini returned no text");
+  return text;
+}
+
+async function callClaude(user: string): Promise<string> {
+  const client = new Anthropic();
+  const res = await client.messages.create({
+    model: process.env.AI_MODEL || "claude-haiku-5-5",
+    max_tokens: 2000,
+    system: SYSTEM,
+    messages: [{ role: "user", content: user }],
+  });
+  return res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+}
+
 export async function generateCard(input: GenerateInput): Promise<GenerateResult> {
-  if (!process.env.ANTHROPIC_API_KEY) {
+  const provider = pickProvider();
+  if (!provider) {
     return {
       card: normalise(fallbackParse(input)),
       source: "fallback",
@@ -68,18 +110,11 @@ export async function generateCard(input: GenerateInput): Promise<GenerateResult
   ].join("\n");
 
   try {
-    const client = new Anthropic();
-    const res = await client.messages.create({
-      model: process.env.AI_MODEL || "claude-haiku-5-5",
-      max_tokens: 2000,
-      system: SYSTEM,
-      messages: [{ role: "user", content: user }],
-    });
-    const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const text = provider === "gemini" ? await callGemini(user) : await callClaude(user);
     const parsed = cardSchema.parse(extractJson(text));
     return { card: normalise(parsed), source: "ai" };
   } catch (err) {
-    console.error("generateCard failed, using fallback:", err);
+    console.error(`generateCard (${provider}) failed, using fallback:`, err);
     return {
       card: normalise(fallbackParse(input)),
       source: "fallback",

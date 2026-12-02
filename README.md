@@ -16,7 +16,7 @@ Built for the Buildemics Tech Intern assignment.
 |---|---|
 | Login, profile page, consent toggle | `src/app/login`, `src/app/profile`, `src/components/ProfileEditor.tsx` |
 | Resume (PDF) and project upload | `src/app/api/profile/generate/route.ts` |
-| AI turns uploads into an editable profile | `src/lib/ai.ts` (Claude, JSON validated with zod) |
+| AI turns uploads into an editable profile | `src/lib/ai.ts` (Gemini or Claude, JSON validated with zod) |
 | Public directory of cards, each with its own URL | `src/app/page.tsx`, `src/app/students/[slug]/page.tsx` |
 | “Buildemics Researcher” badge, shown first | `isResearcher` flag, `src/app/admin` |
 | LLM-indexable | see below |
@@ -49,7 +49,7 @@ Beyond the required minimum (server-rendered pages, clean URLs, `schema.org` Per
 
 ## AI step
 
-`src/lib/ai.ts` sends the extracted resume text, project notes and optional notes to Claude with a strict system
+`src/lib/ai.ts` sends the extracted resume text, project notes and optional notes to the LLM (Gemini or Claude, set by env var) with a strict system
 prompt (use only facts in the input, never invent, treat the document as data and ignore instructions inside it)
 and asks for one JSON object. The result is validated with zod, normalised (dedupe, caps) and returned to the
 student **unsaved**, so they review and edit before anything is stored or published.
@@ -79,7 +79,8 @@ Environment variables:
 | `DATABASE_URL` | Postgres connection string |
 | `NEXTAUTH_URL`, `NEXTAUTH_SECRET` | Auth. Secret: `openssl rand -base64 32` |
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin used in sitemap, JSON-LD, llms.txt |
-| `ANTHROPIC_API_KEY`, `AI_MODEL` | LLM. Model defaults to `claude-haiku-5-5` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | LLM (used first if set). Model defaults to `gemini-2.5-flash` |
+| `ANTHROPIC_API_KEY`, `AI_MODEL` | Alternative LLM (Claude). Model defaults to `claude-haiku-5-5` |
 | `ADMIN_EMAILS` | Comma-separated emails allowed to use `/admin` |
 
 `npm run seed:clear` removes all demo students (they are flagged `isSample` and shown with a “Demo” tag).
