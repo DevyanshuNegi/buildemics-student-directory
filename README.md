@@ -6,7 +6,7 @@ in a directory that people **and AI search engines** can read and cite.
 
 Built for the Buildemics Tech Intern assignment.
 
-- **Live:** _set after deploy_
+- **Live:** https://buildemics-student-directory-ten.vercel.app
 - **Test login:** `demo.student@example.com` / `Demo-Pass-123` (or sign up with any email)
 - **Admin (flag students as researchers):** any account whose email is in `ADMIN_EMAILS`
 
