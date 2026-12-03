@@ -7,7 +7,7 @@ in a directory that people **and AI search engines** can read and cite.
 Built for the Buildemics Tech Intern assignment.
 
 - **Live:** https://buildemics-student-directory-ten.vercel.app
-- **Test login:** `demo.student@example.com` / `Demo-Pass-123` (or sign up with any email)
+- **Sign in / Register:** Google OAuth (any Google account creates a student profile automatically)
 - **Admin (flag students as researchers):** any account whose email is in `ADMIN_EMAILS`
 
 ## What is in it
@@ -15,7 +15,7 @@ Built for the Buildemics Tech Intern assignment.
 | Requirement | Where |
 |---|---|
 | Login, profile page, consent toggle | `src/app/login`, `src/app/profile`, `src/components/ProfileEditor.tsx` |
-| Resume (PDF) and project upload | `src/app/api/profile/generate/route.ts` |
+| Resume (PDF) and project upload (links, files, notes) | `src/app/api/profile/generate/route.ts` |
 | AI turns uploads into an editable profile | `src/lib/ai.ts` (Gemini or Claude, JSON validated with zod) |
 | Public directory of cards, each with its own URL | `src/app/page.tsx`, `src/app/students/[slug]/page.tsx` |
 | “Buildemics Researcher” badge, shown first | `isResearcher` flag, `src/app/admin` |
@@ -23,8 +23,7 @@ Built for the Buildemics Tech Intern assignment.
 | Brand colours, Inter, mobile layout | `src/app/globals.css` (Tailwind theme tokens) |
 | Seed data (10 demo students) | `prisma/seed.ts` |
 
-**Nice-to-haves done:** keyword search with topic expansion, per-field privacy (hide school, hide grade, opt-in
-public email), share button, Open Graph image per profile, seed data.
+**Nice-to-haves done:** hybrid semantic search (Gemini embeddings + topic-expanded fallback), combinable filters (skill, subject, grade, researcher, projects), per-field privacy (hide school, hide grade, opt-in public email), share button, Open Graph image per profile, seed data.
 
 ## Making it LLM-indexable
 
@@ -78,8 +77,9 @@ Environment variables:
 |---|---|
 | `DATABASE_URL` | Postgres connection string |
 | `NEXTAUTH_URL`, `NEXTAUTH_SECRET` | Auth. Secret: `openssl rand -base64 32` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 credentials for sign-in & registration |
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin used in sitemap, JSON-LD, llms.txt |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | LLM (used first if set). Model defaults to `gemini-2.5-flash` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL` | LLM & semantic search embeddings (`gemini-2.5-flash` / `gemini-embedding-001`) |
 | `ANTHROPIC_API_KEY`, `AI_MODEL` | Alternative LLM (Claude). Model defaults to `claude-haiku-5-5` |
 | `ADMIN_EMAILS` | Comma-separated emails allowed to use `/admin` |
 
@@ -87,12 +87,12 @@ Environment variables:
 
 ## Stack
 
-Next.js (App Router) · TypeScript · Tailwind · Postgres + Prisma · NextAuth (credentials, JWT) · Anthropic SDK · unpdf · zod.
+Next.js (App Router) · TypeScript · Tailwind · Postgres + Prisma · NextAuth (Google OAuth, JWT) · Gemini / Anthropic SDK · unpdf · zod.
 No file storage, so it runs on any serverless host.
 
 ## Known limits (honest list)
 
-- Search is keyword matching with a small topic-expansion table, not embeddings. It filters in memory, which is fine for hundreds of profiles, not for tens of thousands.
-- No email verification or password reset yet. Auth is email and password only.
+- Search computes embeddings lazily and scores in memory, which is fine for hundreds of profiles; for tens of thousands, move vectors to `pgvector`.
+- Auth relies on Google OAuth; there is no separate guardian-consent verification flow for under-18 students yet.
 - Rate limiting is per account (generation cap), not per IP.
 - Demo students are fictional and clearly labelled.

@@ -2,15 +2,12 @@
  * Seeds DEMO data so the directory is not empty.
  * Every seeded student is fictional and flagged isSample=true (shown as "Demo" in the UI).
  *
- *   npm run seed          add/refresh demo students + a test login
+ *   npm run seed          add/refresh demo students
  *   npm run seed:clear    remove all demo students
  */
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
 
 const db = new PrismaClient();
-
-const DEMO_PASSWORD = "Demo-Pass-123";
 
 type Seed = {
   slug: string;
@@ -200,14 +197,12 @@ async function clear() {
 }
 
 async function seed() {
-  const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
-
   for (const s of students) {
     const email = `${s.slug}@demo.buildemics.invalid`;
     const user = await db.user.upsert({
       where: { email },
       update: {},
-      create: { email, passwordHash: hash },
+      create: { email },
     });
     const data = {
       name: s.name,
@@ -235,19 +230,7 @@ async function seed() {
     });
   }
 
-  // A blank account reviewers can sign in with to walk through the whole flow.
-  await db.user.upsert({
-    where: { email: "demo.student@example.com" },
-    update: { passwordHash: hash },
-    create: {
-      email: "demo.student@example.com",
-      passwordHash: hash,
-      profile: { create: { slug: "demo-student-0001" } },
-    },
-  });
-
   console.log(`Seeded ${students.length} demo students.`);
-  console.log(`Test login: demo.student@example.com / ${DEMO_PASSWORD}`);
 }
 
 (process.argv.includes("--clear") ? clear() : seed())

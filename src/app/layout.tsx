@@ -31,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </p>
             <p className="flex gap-4">
               <a className="hover:text-spark" href="/llms.txt">llms.txt</a>
+              <a className="hover:text-spark" href="/llms-full.txt">llms-full.txt</a>
               <a className="hover:text-spark" href="/sitemap.xml">sitemap</a>
             </p>
           </div>

@@ -10,7 +10,7 @@ datasource db {
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
-  passwordHash String
+  passwordHash String?
   aiRuns       Int      @default(0)
   createdAt    DateTime @default(now())
   profile      Profile?
@@ -50,6 +50,7 @@ model Profile {
   contactEmail String  @default("")
 
   aiGenerated Boolean  @default(false)
+  embedding   Float[]  @default([])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

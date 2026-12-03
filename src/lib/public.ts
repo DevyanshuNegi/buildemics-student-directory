@@ -1,5 +1,6 @@
 import type { Profile } from "@prisma/client";
 import { db } from "./db";
+import { cosineSimilarity, embedText, hasEmbeddingKey, profileEmbeddingText } from "./embeddings";
 import { siteUrl } from "./site";
 import {
   linkSchema,
@@ -78,29 +79,44 @@ export async function getPublicProfile(slug: string): Promise<PublicProfile | nu
 
 /* ---------- search ---------- */
 
-// Small topic-expansion table so "climate" also finds "sustainability" etc.
-// This is keyword search with topic expansion, not embeddings.
+const STOPWORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "build", "built", "by", "did", "do",
+  "does", "doing", "done", "find", "for", "from", "had", "has", "have", "in",
+  "interested", "into", "is", "it", "made", "make", "me", "of", "on", "or",
+  "researching", "show", "student", "students", "studying", "that", "the",
+  "their", "them", "they", "this", "to", "used", "using", "was", "were",
+  "what", "which", "who", "with", "work", "worked", "working",
+]);
+
+// Topic-expansion fallback when embeddings are unavailable or for short keywords.
 const TOPICS: string[][] = [
-  ["climate", "environment", "sustainability", "carbon", "emissions", "ecology", "renewable", "solar"],
-  ["ai", "machine learning", "ml", "neural", "deep learning", "nlp", "llm", "computer vision"],
-  ["health", "medical", "medicine", "biology", "disease", "biotech", "genetics", "epidemiology"],
-  ["space", "astronomy", "astrophysics", "physics", "satellite", "rocket", "orbit"],
-  ["web", "frontend", "react", "javascript", "typescript", "app", "website"],
+  ["climate", "environment", "sustainability", "carbon", "emissions", "ecology", "renewable", "solar", "heat", "water"],
+  ["ai", "machine learning", "ml", "neural", "deep learning", "nlp", "llm", "computer vision", "classifier"],
+  ["health", "medical", "medicine", "biology", "disease", "biotech", "genetics", "epidemiology", "microbe", "microbiome"],
+  ["space", "astronomy", "astrophysics", "physics", "satellite", "rocket", "orbit", "exoplanet", "telescope"],
+  ["web", "frontend", "react", "javascript", "typescript", "app", "website", "accessibility"],
   ["data", "statistics", "analysis", "analytics", "visualization", "python"],
-  ["chemistry", "materials", "polymer", "molecule", "battery"],
-  ["robotics", "hardware", "arduino", "iot", "sensor", "embedded", "electronics"],
-  ["economics", "finance", "policy", "social science", "psychology", "behavioral"],
-  ["math", "mathematics", "algebra", "geometry", "cryptography", "number theory"],
+  ["chemistry", "materials", "polymer", "molecule", "battery", "biochemistry", "purification"],
+  ["robotics", "hardware", "arduino", "iot", "sensor", "embedded", "electronics", "rover"],
+  ["economics", "finance", "policy", "social science", "psychology", "behavioral", "behavioural"],
+  ["math", "mathematics", "algebra", "geometry", "cryptography", "number theory", "olympiad"],
 ];
 
 function tokens(q: string): string[] {
-  return q.toLowerCase().split(/[^a-z0-9+#.]+/).filter((t) => t.length > 1);
+  const raw = q.toLowerCase().split(/[^a-z0-9+#.]+/).filter((t) => t.length > 1);
+  const meaningful = raw.filter((t) => !STOPWORDS.has(t));
+  return meaningful.length ? meaningful : raw;
 }
 
 function expand(term: string): string[] {
   const out = new Set([term]);
   for (const group of TOPICS) {
-    if (group.some((g) => g === term || g.includes(term) || term.includes(g))) {
+    if (
+      group.some((g) => {
+        if (g === term || g.split(/\s+/).includes(term)) return true;
+        return term.length >= 4 && g.length >= 4 && (g.startsWith(term) || term.startsWith(g));
+      })
+    ) {
       group.forEach((g) => out.add(g));
     }
   }
@@ -109,50 +125,148 @@ function expand(term: string): string[] {
 
 function haystack(p: PublicProfile) {
   return {
-    strong: [p.name, p.headline, ...p.skills, ...p.subjects].join(" ").toLowerCase(),
+    strong: [
+      p.name,
+      p.headline,
+      ...p.skills,
+      ...p.subjects,
+      p.research.length ? "research" : "",
+      p.projects.length ? "project projects" : "",
+    ]
+      .join(" ")
+      .toLowerCase(),
     weak: [
       p.bio,
       p.school,
+      p.grade,
       ...p.projects.flatMap((x) => [x.title, x.description]),
-      ...p.research.flatMap((x) => [x.title, x.description]),
+      ...p.research.flatMap((x) => [x.title, x.role, x.description]),
     ]
       .join(" ")
       .toLowerCase(),
   };
 }
 
-export type Filters = { q?: string; skill?: string; subject?: string; grade?: string; researcher?: boolean };
+export type Filters = {
+  q?: string;
+  skill?: string;
+  subject?: string;
+  grade?: string;
+  researcher?: boolean;
+  hasProjects?: boolean;
+};
 
-export function filterProfiles(all: PublicProfile[], f: Filters): PublicProfile[] {
+function applyFacetFilters(all: PublicProfile[], f: Filters): PublicProfile[] {
   let list = all;
   if (f.skill) list = list.filter((p) => p.skills.some((s) => s.toLowerCase() === f.skill!.toLowerCase()));
   if (f.subject) list = list.filter((p) => p.subjects.some((s) => s.toLowerCase() === f.subject!.toLowerCase()));
   if (f.grade) list = list.filter((p) => p.grade.toLowerCase() === f.grade!.toLowerCase());
   if (f.researcher) list = list.filter((p) => p.isResearcher);
+  if (f.hasProjects) list = list.filter((p) => p.projects.length > 0);
+  return list;
+}
 
+function hasTerm(text: string, term: string): boolean {
+  if (term.length <= 3 && /^[a-z0-9]+$/i.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${term}(?:$|[^a-z0-9])`).test(text);
+  }
+  return text.includes(term);
+}
+
+function lexicalScore(p: PublicProfile, terms: string[]): { score: number; matched: number } {
+  const h = haystack(p);
+  let score = 0;
+  let matched = 0;
+  for (const t of terms) {
+    const variants = expand(t);
+    let best = 0;
+    for (const v of variants) {
+      const exact = v === t;
+      if (hasTerm(h.strong, v)) best = Math.max(best, exact ? 5 : 3);
+      else if (hasTerm(h.weak, v)) best = Math.max(best, exact ? 2.5 : 1);
+    }
+    if (best > 0) {
+      matched += 1;
+      score += best;
+    }
+  }
+  if (matched === terms.length && terms.length > 1) score += 6;
+  return { score, matched };
+}
+
+export function filterProfiles(all: PublicProfile[], f: Filters): PublicProfile[] {
+  const list = applyFacetFilters(all, f);
   const terms = tokens(f.q ?? "");
   if (!terms.length) return list;
 
-  const scored = list
+  const minMatched = terms.length <= 2 ? terms.length : Math.ceil(terms.length / 2);
+  return list
     .map((p) => {
-      const h = haystack(p);
-      let score = 0;
-      for (const t of terms) {
-        const variants = expand(t);
-        let best = 0;
-        for (const v of variants) {
-          const exact = v === t;
-          if (h.strong.includes(v)) best = Math.max(best, exact ? 5 : 3);
-          else if (h.weak.includes(v)) best = Math.max(best, exact ? 2 : 1);
-        }
-        if (best === 0) return { p, score: 0 }; // every term must match something
-        score += best;
-      }
-      return { p, score: score + (p.isResearcher ? 0.5 : 0) };
+      const { score, matched } = lexicalScore(p, terms);
+      return { p, score: matched >= minMatched ? score + (p.isResearcher ? 0.5 : 0) : 0 };
     })
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return scored.map((x) => x.p);
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.p);
+}
+
+/**
+ * Hybrid semantic + lexical directory search. Uses Gemini embeddings when
+ * GEMINI_API_KEY is configured and gracefully falls back to topic-expanded
+ * lexical search otherwise.
+ */
+export async function searchDirectory(f: Filters): Promise<{ all: PublicProfile[]; list: PublicProfile[]; semantic: boolean }> {
+  const rows = await db.profile.findMany({
+    where: PUBLIC_WHERE,
+    orderBy: [{ isResearcher: "desc" }, { publishedAt: "desc" }],
+  });
+  const pairs = rows.map((row) => ({ row, pub: toPublic(row) }));
+  const all = pairs.map((x) => x.pub);
+  const filteredPairs = applyFacetFilters(all, f);
+  const q = (f.q ?? "").trim();
+
+  if (!q) return { all, list: filteredPairs, semantic: false };
+
+  const terms = tokens(q);
+  const allowedSlugs = new Set(filteredPairs.map((p) => p.slug));
+  const candidatePairs = pairs.filter((x) => allowedSlugs.has(x.pub.slug));
+
+  if (hasEmbeddingKey() && candidatePairs.length > 0) {
+    const missing = candidatePairs.filter((x) => x.row.embedding.length === 0).slice(0, 12);
+    if (missing.length > 0) {
+      await Promise.all(
+        missing.map(async (item) => {
+          const vec = await embedText(profileEmbeddingText(item.pub), "RETRIEVAL_DOCUMENT");
+          if (vec) {
+            item.row.embedding = vec;
+            await db.profile.update({ where: { id: item.row.id }, data: { embedding: vec } }).catch(() => {});
+          }
+        }),
+      );
+    }
+
+    const queryVec = await embedText(q, "RETRIEVAL_QUERY");
+    if (queryVec) {
+      const scored = candidatePairs
+        .map(({ row, pub }) => {
+          const lex = terms.length ? lexicalScore(pub, terms) : { score: 0, matched: 0 };
+          const sim = row.embedding.length ? cosineSimilarity(queryVec, row.embedding) : 0;
+          const semScore = sim >= 0.67 ? (sim - 0.65) * 40 : 0;
+          const total = lex.score + semScore;
+          return {
+            pub,
+            total: total > 0 ? total + (pub.isResearcher ? 0.5 : 0) : 0,
+          };
+        })
+        .filter((x) => x.total > 0)
+        .sort((a, b) => b.total - a.total)
+        .map((x) => x.pub);
+
+      return { all, list: scored, semantic: true };
+    }
+  }
+
+  return { all, list: filterProfiles(all, f), semantic: false };
 }
 
 export function facets(all: PublicProfile[]) {
@@ -214,6 +328,7 @@ export function profileJsonLd(p: PublicProfile) {
     "@type": "ProfilePage",
     "@id": url,
     url,
+    mainEntityOfPage: url,
     dateModified: p.updatedAt.toISOString(),
     isPartOf: { "@type": "WebSite", name: "Buildemics Student Directory", url: siteUrl() },
     mainEntity: person,

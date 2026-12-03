@@ -6,8 +6,58 @@ import { generateCard } from "@/lib/ai";
 
 export const maxDuration = 60;
 
-const MAX_PDF_BYTES = 4 * 1024 * 1024; // stays under the serverless request body limit
+const MAX_FILE_BYTES = 4 * 1024 * 1024; // stays under the serverless request body limit
+const MAX_PROJECT_FILES = 3;
 const MAX_AI_RUNS = 10; // per account, protects the LLM budget on an open-signup demo
+const TEXT_EXT_RE = /\.(txt|md|markdown|csv)$/i;
+
+async function readPdf(file: File): Promise<{ text?: string; error?: string; status?: number }> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (String.fromCharCode(...buf.slice(0, 5)) !== "%PDF-") {
+    return { error: `"${file.name}" is not a valid PDF.`, status: 400 };
+  }
+  try {
+    const pdf = await getDocumentProxy(buf);
+    const { text } = await extractText(pdf, { mergePages: true });
+    if (text.trim().length < 20) {
+      return {
+        error: `No readable text in "${file.name}" (it may be a scan). Add details as text instead.`,
+        status: 422,
+      };
+    }
+    return { text };
+  } catch {
+    return {
+      error: `Could not read "${file.name}". If it is a scan, add details as projects or notes instead.`,
+      status: 422,
+    };
+  }
+}
+
+async function readProjectFile(file: File): Promise<{ text?: string; error?: string; status?: number }> {
+  if (file.size > MAX_FILE_BYTES) {
+    return { error: `"${file.name}" is too large (max 4 MB per file).`, status: 413 };
+  }
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (isPdf) return readPdf(file);
+
+  const isText =
+    TEXT_EXT_RE.test(file.name) ||
+    file.type.startsWith("text/");
+  if (!isText) {
+    return {
+      error: `Unsupported file "${file.name}". Upload a PDF, TXT, Markdown, or CSV file.`,
+      status: 400,
+    };
+  }
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf.includes(0)) {
+    return { error: `"${file.name}" appears to be binary, not readable text.`, status: 400 };
+  }
+  const text = new TextDecoder("utf-8", { fatal: false }).decode(buf).trim();
+  if (!text) return { error: `"${file.name}" is empty.`, status: 400 };
+  return { text: text.slice(0, 8000) };
+}
 
 export async function POST(req: Request) {
   const user = await getSessionUser();
@@ -25,42 +75,43 @@ export async function POST(req: Request) {
   if (!form) return NextResponse.json({ error: "Invalid upload" }, { status: 400 });
 
   const file = form.get("resume");
+  const projectFiles = form.getAll("projectFiles").filter((f): f is File => f instanceof File && f.size > 0);
   const projectsText = String(form.get("projects") ?? "");
   const notes = String(form.get("notes") ?? "");
 
-  let resumeText = "";
-  if (file instanceof File && file.size > 0) {
-    if (file.size > MAX_PDF_BYTES) {
-      return NextResponse.json({ error: "PDF is too large (max 4 MB)." }, { status: 413 });
-    }
-    const buf = new Uint8Array(await file.arrayBuffer());
-    // Check the real file signature, not just the filename.
-    if (String.fromCharCode(...buf.slice(0, 5)) !== "%PDF-") {
-      return NextResponse.json({ error: "That file is not a PDF." }, { status: 400 });
-    }
-    try {
-      const pdf = await getDocumentProxy(buf);
-      const { text } = await extractText(pdf, { mergePages: true });
-      resumeText = text;
-    } catch {
-      return NextResponse.json(
-        { error: "Could not read that PDF. If it is a scan, add your details as projects or notes instead." },
-        { status: 422 },
-      );
-    }
-    if (resumeText.trim().length < 30) {
-      return NextResponse.json(
-        { error: "No readable text in that PDF (it may be a scan). Add details as projects or notes instead." },
-        { status: 422 },
-      );
-    }
+  if (projectFiles.length > MAX_PROJECT_FILES) {
+    return NextResponse.json(
+      { error: `Upload at most ${MAX_PROJECT_FILES} project files at a time.` },
+      { status: 400 },
+    );
   }
 
-  if (!resumeText && !projectsText.trim() && !notes.trim()) {
-    return NextResponse.json({ error: "Upload a resume PDF or add at least one project." }, { status: 400 });
+  let resumeText = "";
+  if (file instanceof File && file.size > 0) {
+    if (file.size > MAX_FILE_BYTES) {
+      return NextResponse.json({ error: "PDF is too large (max 4 MB)." }, { status: 413 });
+    }
+    const res = await readPdf(file);
+    if (res.error) return NextResponse.json({ error: res.error }, { status: res.status ?? 400 });
+    resumeText = res.text ?? "";
+  }
+
+  const fileSections: string[] = [];
+  for (const pf of projectFiles) {
+    const res = await readProjectFile(pf);
+    if (res.error) return NextResponse.json({ error: res.error }, { status: res.status ?? 400 });
+    if (res.text) fileSections.push(`--- File: ${pf.name} ---\n${res.text}`);
+  }
+  const projectFilesText = fileSections.join("\n\n");
+
+  if (!resumeText && !projectFilesText && !projectsText.trim() && !notes.trim()) {
+    return NextResponse.json(
+      { error: "Upload a resume PDF, project file, or add at least one project." },
+      { status: 400 },
+    );
   }
 
   await db.user.update({ where: { id: user.id }, data: { aiRuns: { increment: 1 } } });
-  const result = await generateCard({ resumeText, projectsText, notes, fallbackName: "" });
+  const result = await generateCard({ resumeText, projectsText, projectFilesText, notes, fallbackName: "" });
   return NextResponse.json(result);
 }

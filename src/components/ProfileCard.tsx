@@ -37,6 +37,12 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
 
 export function ProfileCard({ p }: { p: PublicProfile }) {
   const meta = [p.grade, p.school].filter(Boolean).join(" · ");
+  const counts = [
+    p.research.length > 0 ? `${p.research.length} research` : "",
+    p.projects.length > 0 ? `${p.projects.length} ${p.projects.length === 1 ? "project" : "projects"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <article
       className={`card group relative flex h-full flex-col gap-3 p-5 transition hover:-translate-y-0.5 hover:border-spark/40 hover:shadow-lg hover:shadow-spark/10 ${
@@ -70,9 +76,12 @@ export function ProfileCard({ p }: { p: PublicProfile }) {
           </Link>
         ))}
       </div>
-      <p className="text-xs font-semibold text-spark opacity-0 transition group-hover:opacity-100 max-sm:opacity-100">
-        View profile →
-      </p>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-ink/50">{counts}</span>
+        <span className="font-semibold text-spark opacity-0 transition group-hover:opacity-100 max-sm:opacity-100">
+          View profile →
+        </span>
+      </div>
     </article>
   );
 }

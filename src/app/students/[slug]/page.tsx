@@ -64,7 +64,12 @@ export default async function StudentPage({ params }: Props) {
               {meta && <p className="mt-0.5 text-sm text-ink/60">{meta}</p>}
               {p.headline && <p className="mt-2 text-base text-ink/80">{p.headline}</p>}
             </div>
-            <ShareButton title={`${p.name} · Buildemics Student`} url={profileUrl(p.slug)} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href={`/students/${p.slug}/md`} className="btn-ghost !py-1.5 text-xs">
+                Markdown
+              </Link>
+              <ShareButton title={`${p.name} · Buildemics Student`} url={profileUrl(p.slug)} />
+            </div>
           </div>
           {p.bio && <p className="mt-4 text-sm leading-relaxed text-ink/80">{p.bio}</p>}
           {p.subjects.length > 0 && (

@@ -70,8 +70,10 @@ export function ProfileEditor({ initial }: { initial: EditorProfile }) {
   const [busy, setBusy] = useState<"" | "generate" | "save" | "consent">("");
   const [dirty, setDirty] = useState(false);
   const [projectsText, setProjectsText] = useState("");
+  const [projectFileNames, setProjectFileNames] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const projectFilesRef = useRef<HTMLInputElement>(null);
 
   const isPublic = p.consent && p.published;
   const set = <K extends keyof EditorProfile>(k: K, v: EditorProfile[K]) => {
@@ -132,8 +134,9 @@ export function ProfileEditor({ initial }: { initial: EditorProfile }) {
 
   async function generate() {
     const file = fileRef.current?.files?.[0];
-    if (!file && !projectsText.trim() && !notes.trim()) {
-      setNotice({ kind: "err", text: "Upload a resume PDF or describe at least one project." });
+    const projectFiles = Array.from(projectFilesRef.current?.files ?? []);
+    if (!file && projectFiles.length === 0 && !projectsText.trim() && !notes.trim()) {
+      setNotice({ kind: "err", text: "Upload a resume PDF, project file, or describe at least one project." });
       return;
     }
     setBusy("generate");
@@ -141,6 +144,7 @@ export function ProfileEditor({ initial }: { initial: EditorProfile }) {
     try {
       const form = new FormData();
       if (file) form.set("resume", file);
+      for (const pf of projectFiles) form.append("projectFiles", pf);
       form.set("projects", projectsText);
       form.set("notes", notes);
       const res = await fetch("/api/profile/generate", { method: "POST", body: form });
@@ -274,6 +278,21 @@ export function ProfileEditor({ initial }: { initial: EditorProfile }) {
             className="input"
           />
           <p className="mt-1 text-xs text-ink/50">One project per paragraph: title on the first line, then details and links.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="project-files">Project files (optional — PDF, TXT, or Markdown, up to 3)</label>
+          <input
+            id="project-files"
+            ref={projectFilesRef}
+            type="file"
+            multiple
+            accept=".pdf,.txt,.md,.markdown,.csv,application/pdf,text/plain,text/markdown"
+            onChange={(e) => setProjectFileNames(Array.from(e.target.files ?? []).map((f) => f.name))}
+            className="input file:mr-3 file:rounded-full file:border-0 file:bg-lavender file:px-3 file:py-1 file:text-sm file:font-semibold file:text-spark"
+          />
+          {projectFileNames.length > 0 && (
+            <p className="mt-1 text-xs text-ink/70">Selected: {projectFileNames.join(", ")}</p>
+          )}
         </div>
         <div>
           <label className="label" htmlFor="notes">Anything else? (optional)</label>

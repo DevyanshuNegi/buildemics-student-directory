@@ -4,6 +4,7 @@ import { cardSchema, cleanList, type Card } from "./schemas";
 export type GenerateInput = {
   resumeText: string;
   projectsText: string;
+  projectFilesText?: string;
   notes: string;
   fallbackName?: string;
 };
@@ -99,11 +100,14 @@ export async function generateCard(input: GenerateInput): Promise<GenerateResult
 
   const user = [
     "<resume>",
-    input.resumeText.slice(0, 18000) || "(none uploaded)",
+    input.resumeText.slice(0, 16000) || "(none uploaded)",
     "</resume>",
     "<projects>",
     input.projectsText.slice(0, 6000) || "(none added)",
     "</projects>",
+    "<project_files>",
+    (input.projectFilesText ?? "").slice(0, 8000) || "(none uploaded)",
+    "</project_files>",
     "<notes>",
     input.notes.slice(0, 2000) || "(none)",
     "</notes>",
@@ -127,13 +131,15 @@ export async function generateCard(input: GenerateInput): Promise<GenerateResult
 
 const SECTION = /^(skills?|technical skills?|projects?|research|experience|education|achievements?|awards?|interests?|summary|about)\b/i;
 
-function fallbackParse({ resumeText, projectsText, notes, fallbackName }: GenerateInput): Card {
+function fallbackParse({ resumeText, projectsText, projectFilesText = "", notes, fallbackName }: GenerateInput): Card {
   const lines = resumeText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const urls = [...new Set((resumeText + " " + projectsText).match(/https?:\/\/[^\s)>\]]+/g) ?? [])];
+  const urls = [
+    ...new Set((resumeText + " " + projectsText + " " + projectFilesText).match(/https?:\/\/[^\s)>\]]+/g) ?? []),
+  ];
   const links = urls.slice(0, 6).map((url) => {
     const host = new URL(url).hostname.replace(/^www\./, "");
     const label = host.includes("github") ? "GitHub" : host.includes("linkedin") ? "LinkedIn" : host;
@@ -182,6 +188,19 @@ function fallbackParse({ resumeText, projectsText, notes, fallbackName }: Genera
     .slice(0, 6)
     .map((l) => ({ title: l.slice(0, 100), description: "", url: "" }));
 
+  const fileBlocks = projectFilesText
+    .split(/(?:^|\n)---\s*File:[^\n]*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((b) => {
+      const fileLines = b.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const first = fileLines[0]?.replace(/^#+\s*/, "") ?? "Uploaded project";
+      const rest = fileLines.slice(1).join(" ").slice(0, 500);
+      const url = b.match(/https?:\/\/\S+/)?.[0] ?? "";
+      return { title: first.replace(url, "").trim().slice(0, 100), description: rest.replace(url, "").trim(), url };
+    });
+
   return {
     name,
     school,
@@ -190,7 +209,7 @@ function fallbackParse({ resumeText, projectsText, notes, fallbackName }: Genera
     bio: "",
     skills: skills.slice(0, 12),
     subjects: [],
-    projects: projectBlocks.length ? projectBlocks : resumeProjects,
+    projects: [...projectBlocks, ...fileBlocks].length ? [...projectBlocks, ...fileBlocks].slice(0, 8) : resumeProjects,
     research: [],
     links,
   };

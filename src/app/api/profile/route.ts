@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { embedText, hasEmbeddingKey, profileEmbeddingText } from "@/lib/embeddings";
+import { toPublic } from "@/lib/public";
 import { cleanList, linkSchema, profileUpdateSchema, safeUrl } from "@/lib/schemas";
 import { makeSlug } from "@/lib/slug";
 
@@ -63,5 +65,15 @@ export async function PUT(req: Request) {
       publishedAt: published && !current.published ? new Date() : current.publishedAt,
     },
   });
+
+  if (updated.consent && updated.published && updated.name.trim()) {
+    const embedding = hasEmbeddingKey()
+      ? (await embedText(profileEmbeddingText(toPublic(updated)), "RETRIEVAL_DOCUMENT")) ?? []
+      : [];
+    await db.profile.update({ where: { id: updated.id }, data: { embedding } });
+  } else if (updated.embedding.length > 0) {
+    await db.profile.update({ where: { id: updated.id }, data: { embedding: [] } });
+  }
+
   return NextResponse.json({ profile: updated });
 }

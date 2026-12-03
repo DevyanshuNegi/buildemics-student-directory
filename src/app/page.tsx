@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ProfileCard } from "@/components/ProfileCard";
-import { facets, filterProfiles, listPublicProfiles, profileUrl } from "@/lib/public";
+import { facets, profileUrl, searchDirectory, type Filters } from "@/lib/public";
 import { SITE_DESCRIPTION, SITE_NAME, siteUrl } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,9 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?
 
 export async function generateMetadata({ searchParams }: { searchParams: SP }): Promise<Metadata> {
   const sp = await searchParams;
-  const filtered = Boolean(one(sp.q) || one(sp.skill) || one(sp.subject) || one(sp.grade) || one(sp.researcher));
+  const filtered = Boolean(
+    one(sp.q) || one(sp.skill) || one(sp.subject) || one(sp.grade) || one(sp.researcher) || one(sp.projects),
+  );
   return {
     title: SITE_NAME,
     description: SITE_DESCRIPTION,
@@ -21,19 +23,32 @@ export async function generateMetadata({ searchParams }: { searchParams: SP }): 
   };
 }
 
+function buildFilterHref(current: Filters, patch: Partial<Filters>): string {
+  const next: Filters = { ...current, ...patch };
+  const params = new URLSearchParams();
+  if (next.q) params.set("q", next.q);
+  if (next.researcher) params.set("researcher", "1");
+  if (next.hasProjects) params.set("projects", "1");
+  if (next.grade) params.set("grade", next.grade);
+  if (next.subject) params.set("subject", next.subject);
+  if (next.skill) params.set("skill", next.skill);
+  const qs = params.toString();
+  return qs ? `/?${qs}` : "/";
+}
+
 export default async function DirectoryPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const f = {
+  const f: Filters = {
     q: one(sp.q),
     skill: one(sp.skill),
     subject: one(sp.subject),
     grade: one(sp.grade),
     researcher: one(sp.researcher) === "1",
+    hasProjects: one(sp.projects) === "1",
   };
-  const all = await listPublicProfiles();
-  const list = filterProfiles(all, f);
+  const { all, list } = await searchDirectory(f);
   const fc = facets(all);
-  const active = Boolean(f.q || f.skill || f.subject || f.grade || f.researcher);
+  const active = Boolean(f.q || f.skill || f.subject || f.grade || f.researcher || f.hasProjects);
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -67,10 +82,15 @@ export default async function DirectoryPage({ searchParams }: { searchParams: SP
             with their consent.
           </p>
           <form action="/" className="mt-8 flex max-w-2xl flex-col gap-2 sm:flex-row" role="search">
+            {f.researcher && <input type="hidden" name="researcher" value="1" />}
+            {f.hasProjects && <input type="hidden" name="projects" value="1" />}
+            {f.grade && <input type="hidden" name="grade" value={f.grade} />}
+            {f.subject && <input type="hidden" name="subject" value={f.subject} />}
+            {f.skill && <input type="hidden" name="skill" value={f.skill} />}
             <input
               name="q"
               defaultValue={f.q}
-              placeholder="Try “climate research”, “python”, “robotics”…"
+              placeholder="Try “students who did climate research”, “python”, “robotics”…"
               className="input !rounded-full !border-transparent !py-3 !pl-5"
               aria-label="Search students"
             />
@@ -81,22 +101,43 @@ export default async function DirectoryPage({ searchParams }: { searchParams: SP
 
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="-mx-4 mb-6 flex items-center gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
-          <Link href="/?researcher=1" className={`chip ${f.researcher ? "!bg-spark !text-white" : ""}`}>
+          <Link
+            href={buildFilterHref(f, { researcher: !f.researcher })}
+            className={`chip ${f.researcher ? "!bg-spark !text-white" : ""}`}
+          >
             ★ Buildemics Researchers
           </Link>
+          <Link
+            href={buildFilterHref(f, { hasProjects: !f.hasProjects })}
+            className={`chip ${f.hasProjects ? "!bg-spark !text-white" : ""}`}
+          >
+            Has projects
+          </Link>
           {fc.grades.map(([g]) => (
-            <Link key={g} href={`/?grade=${encodeURIComponent(g)}`} className={`chip ${f.grade === g ? "!bg-spark !text-white" : ""}`}>
+            <Link
+              key={g}
+              href={buildFilterHref(f, { grade: f.grade === g ? "" : g })}
+              className={`chip ${f.grade === g ? "!bg-spark !text-white" : ""}`}
+            >
               {g}
             </Link>
           ))}
           <span className="mx-1 hidden h-4 w-px bg-ink/15 sm:block" />
           {fc.subjects.map(([s]) => (
-            <Link key={s} href={`/?subject=${encodeURIComponent(s)}`} className={`chip ${f.subject === s ? "!bg-spark !text-white" : ""}`}>
+            <Link
+              key={s}
+              href={buildFilterHref(f, { subject: f.subject === s ? "" : s })}
+              className={`chip ${f.subject === s ? "!bg-spark !text-white" : ""}`}
+            >
               {s}
             </Link>
           ))}
           {fc.skills.map(([s]) => (
-            <Link key={s} href={`/?skill=${encodeURIComponent(s)}`} className={`chip ${f.skill === s ? "!bg-spark !text-white" : ""}`}>
+            <Link
+              key={s}
+              href={buildFilterHref(f, { skill: f.skill === s ? "" : s })}
+              className={`chip ${f.skill === s ? "!bg-spark !text-white" : ""}`}
+            >
               {s}
             </Link>
           ))}
